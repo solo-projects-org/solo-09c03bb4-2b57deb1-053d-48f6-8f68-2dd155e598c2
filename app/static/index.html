@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>河道高温低溶氧实测记录查询</title>
+<style>
+  :root {
+    --blue: #1565c0; --blue-dark: #0d47a1; --bg: #f4f7fb;
+    --card: #fff; --line: #d8e0ea; --text: #1d2733; --muted: #5c6b7c;
+    --green: #2e7d32; --red: #c62828; --amber: #ef6c00;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+         background: var(--bg); color: var(--text); }
+  header { background: var(--blue-dark); color: #fff; padding: 16px 28px; }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 6px 0 0; font-size: 13px; opacity: .85; }
+  main { max-width: 1080px; margin: 22px auto; padding: 0 18px; display: grid;
+         grid-template-columns: 380px 1fr; gap: 18px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+  .card h2 { margin: 0 0 12px; font-size: 16px; color: var(--blue-dark); }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+  input[type=text], input[type=number], input[type=date], input[type=file], select {
+    width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 14px;
+  }
+  button { margin-top: 14px; width: 100%; padding: 10px; border: 0; border-radius: 6px;
+           background: var(--blue); color: #fff; font-size: 14px; cursor: pointer; }
+  button:hover { background: var(--blue-dark); }
+  button.secondary { background: #eceff3; color: var(--blue-dark); }
+  button.secondary:hover { background: #dde3ea; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { border: 1px solid var(--line); padding: 7px 9px; text-align: left; }
+  th { background: #eef3fa; color: var(--blue-dark); }
+  .file-row { cursor: pointer; }
+  .file-row:hover { background: #f0f6ff; }
+  .file-row.active { background: #dcecff; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .pill.ok { background: #e3f4e5; color: var(--green); }
+  .pill.skip { background: #fdecea; color: var(--red); }
+  .pill.warn { background: #fff3e0; color: var(--amber); }
+  .alert { margin-top: 10px; padding: 10px 12px; border-radius: 6px; font-size: 13px; display: none; }
+  .alert.error { display: block; background: #fdecea; color: var(--red); border: 1px solid #f5c6c2; }
+  .alert.success { display: block; background: #e3f4e5; color: var(--green); border: 1px solid #b7dfbb; }
+  .stats { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
+  .stat { flex: 1 1 120px; background: #f7faff; border: 1px solid var(--line); border-radius: 8px;
+          padding: 10px; text-align: center; }
+  .stat .num { font-size: 22px; font-weight: 700; color: var(--blue-dark); }
+  .stat .lbl { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .rg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 8px; }
+  .rg { border: 1px solid var(--line); border-radius: 8px; padding: 8px; font-size: 12px; }
+  .rg.sel { border-color: var(--green); background: #f1f9f2; }
+  .rg.skp { border-color: #ecc5c2; background: #fdf6f5; color: #8a4a46; }
+  code { background: #eef1f5; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  .scroll { max-height: 360px; overflow: auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>河道高温低溶氧实测记录查询</h1>
+  <p>按站点与 UTC 日期管理 Parquet 日档 · 行组联合索引裁剪 · 阈值含等于 · 查询与换档均按版本快照执行</p>
+</header>
+<main>
+  <section>
+    <div class="card">
+      <h2>① 上传 / 整份更正日档</h2>
+      <form id="uploadForm">
+        <label>站点标识</label>
+        <input type="text" id="upStation" value="station-A" required>
+        <label>UTC 日期</label>
+        <input type="date" id="upDate" required>
+        <label>Parquet 日档（含列 <code>observed_at / water_temp_c / dissolved_oxygen_mg_l</code>）</label>
+        <input type="file" id="upFile" accept=".parquet" required>
+        <button type="submit">上传并生效</button>
+      </form>
+      <div id="uploadAlert" class="alert"></div>
+    </div>
+
+    <div class="card" style="margin-top:18px">
+      <h2>② 在档日档（点击选择）</h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>站点</th><th>UTC 日期</th><th>行组 / 行</th><th>版本</th></tr></thead>
+          <tbody id="fileBody"><tr><td colspan="4" class="muted">加载中…</td></tr></tbody>
+        </table>
+      </div>
+      <button class="secondary" id="refreshBtn" type="button">刷新列表</button>
+    </div>
+  </section>
+
+  <section>
+    <div class="card">
+      <h2>③ 筛查条件（等于阈值也算达标）</h2>
+      <form id="queryForm">
+        <input type="hidden" id="qKey">
+        <label>当前选中日档</label>
+        <input type="text" id="qSelected" readonly placeholder="请在左侧选择一个日档">
+        <div style="display:flex;gap:12px">
+          <div style="flex:1">
+            <label>水温下限 (°C)，水温 ≥ 该值</label>
+            <input type="number" step="0.1" id="qTempMin" value="28.0" required>
+          </div>
+          <div style="flex:1">
+            <label>溶氧上限 (mg/L)，溶氧 ≤ 该值</label>
+            <input type="number" step="0.1" id="qDoMax" value="5.0" required>
+          </div>
+        </div>
+        <button type="submit">执行筛查</button>
+      </form>
+      <div id="queryAlert" class="alert"></div>
+      <div id="resultPanel" style="display:none">
+        <div class="stats">
+          <div class="stat"><div class="num" id="stTotal">-</div><div class="lbl">总行组数</div></div>
+          <div class="stat"><div class="num" id="stRead">-</div><div class="lbl">实际读取行组</div></div>
+          <div class="stat"><div class="num" id="stSkip">-</div><div class="lbl">索引跳过行组</div></div>
+          <div class="stat"><div class="num" id="stHits">-</div><div class="lbl">达标记录</div></div>
+        </div>
+        <p class="muted">查询版本：<code id="stVersion"></code>（本次查询的索引与原档同属该版本）</p>
+        <h2 style="margin-top:14px">行组裁剪明细（联合索引）</h2>
+        <div class="rg-grid" id="rgGrid"></div>
+        <h2 style="margin-top:16px">达标记录（取自原档）</h2>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>观测时刻 (UTC)</th><th>水温 (°C)</th><th>溶氧 (mg/L)</th></tr></thead>
+            <tbody id="hitBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let selected = null;
+
+function todayUTC() {
+  const d = new Date();
+  return d.toISOString().slice(0, 10);
+}
+$("upDate").value = todayUTC();
+
+function showAlert(el, msg, kind) {
+  el.className = "alert " + kind;
+  el.textContent = msg;
+}
+function clearAlert(el) { el.className = "alert"; el.textContent = ""; }
+
+async function loadFiles(activeKey) {
+  const res = await fetch("/api/files");
+  const data = await res.json();
+  const body = $("fileBody");
+  if (!data.files.length) {
+    body.innerHTML = '<tr><td colspan="4" class="muted">暂无日档，请先上传</td></tr>';
+    return;
+  }
+  body.innerHTML = "";
+  for (const f of data.files) {
+    const tr = document.createElement("tr");
+    tr.className = "file-row" + (activeKey === f.key ? " active" : "");
+    tr.innerHTML = `<td>${f.station}</td><td>${f.date}</td>
+      <td>${f.num_row_groups} / ${f.num_rows}</td>
+      <td><code>${f.version}</code></td>`;
+    tr.onclick = () => selectFile(f);
+    body.appendChild(tr);
+  }
+}
+
+function selectFile(f) {
+  selected = f;
+  $("qKey").value = f.key;
+  $("qSelected").value = `${f.station} · ${f.date}`;
+  $("resultPanel").style.display = "none";
+  clearAlert($("queryAlert"));
+  loadFiles(f.key);
+}
+
+$("refreshBtn").onclick = () => loadFiles(selected && selected.key);
+
+$("uploadForm").onsubmit = async (e) => {
+  e.preventDefault();
+  clearAlert($("uploadAlert"));
+  const fd = new FormData();
+  fd.append("station", $("upStation").value.trim());
+  fd.append("date", $("upDate").value.trim());
+  fd.append("file", $("upFile").files[0]);
+  try {
+    const res = await fetch("/api/files", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "上传失败");
+    showAlert($("uploadAlert"),
+      `已生效：版本 ${data.version}，行组 ${data.num_row_groups} 个，共 ${data.num_rows} 行` +
+      (data.replaced_previous ? "（旧档已被整份更正）" : "（新增日档）"), "success");
+    await loadFiles(data.key);
+  } catch (err) {
+    showAlert($("uploadAlert"), "上传失败，沿用旧档：" + err.message, "error");
+  }
+};
+
+$("queryForm").onsubmit = async (e) => {
+  e.preventDefault();
+  clearAlert($("queryAlert"));
+  if (!selected) { showAlert($("queryAlert"), "请先在左侧选择一个日档", "error"); return; }
+  const params = new URLSearchParams({
+    station: selected.station, date: selected.date,
+    temp_min: $("qTempMin").value, do_max: $("qDoMax").value,
+  });
+  try {
+    const res = await fetch("/api/query?" + params.toString());
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "查询失败");
+    renderResult(data);
+  } catch (err) {
+    $("resultPanel").style.display = "none";
+    showAlert($("queryAlert"), "查询失败：" + err.message, "error");
+  }
+};
+
+function renderResult(data) {
+  $("resultPanel").style.display = "block";
+  const idx = data.index;
+  $("stTotal").textContent = idx.num_row_groups;
+  $("stRead").textContent = idx.selected_count;
+  $("stSkip").textContent = idx.skipped_count;
+  $("stHits").textContent = data.matched_rows;
+  $("stVersion").textContent = data.version;
+
+  const selSet = new Set(idx.selected_row_groups);
+  const grid = $("rgGrid");
+  grid.innerHTML = "";
+  for (const g of idx.row_groups) {
+    const isSel = selSet.has(g.row_group_id);
+    const div = document.createElement("div");
+    div.className = "rg " + (isSel ? "sel" : "skp");
+    div.innerHTML = `<b>行组 ${g.row_group_id}</b><br>
+      <span class="pill ${isSel ? "ok" : "skip"}">${isSel ? "读取" : "跳过"}</span><br>
+      水温 ${g.temp_min}~${g.temp_max}°C<br>
+      溶氧 ${g.do_min}~${g.do_max} mg/L<br>
+      <span class="muted">${g.num_rows} 行</span>`;
+    grid.appendChild(div);
+  }
+
+  const hits = $("hitBody");
+  hits.innerHTML = "";
+  if (!data.records.length) {
+    hits.innerHTML = '<tr><td colspan="3" class="muted">没有同时满足两项条件的记录</td></tr>';
+    return;
+  }
+  for (const r of data.records) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${r.observed_at}</td><td>${r.water_temp_c}</td><td>${r.dissolved_oxygen_mg_l}</td>`;
+    hits.appendChild(tr);
+  }
+}
+
+loadFiles();
+</script>
+</body>
+</html>
